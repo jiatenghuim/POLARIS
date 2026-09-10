@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+Results/
+checkpoints/
+swanlog/
+.swanlab/
+*.log
