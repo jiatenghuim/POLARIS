@@ -19,7 +19,7 @@ from Data.Types import ReplayBatch, Trajectory, Transition
 
 class AgentReplayBuffer(object):
     """
-    Fixed-capacity long-term replay buffer that stores raw rewards only.
+    Fixed-capacity long-term replay buffer that stores agent-visible benchmark rewards only.
     Methods:
         1. __init__: Initialization.
         2. __len__: Return the number of stored transitions.
@@ -67,7 +67,7 @@ class AgentReplayBuffer(object):
         """
         Add one immutable transition.
         Args:
-            transition: Environment transition containing the raw reward.
+            transition: Environment transition containing the agent-visible reward.
         """
         index = self.position
         self.observations[index] = np.asarray(transition.obs, dtype=np.float32)

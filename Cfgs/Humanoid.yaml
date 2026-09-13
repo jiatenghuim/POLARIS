@@ -77,7 +77,8 @@ mod_cfg:
 
 env_cfg:
   env_id: "Humanoid-v5"
-  delayed_reward_frequency: null
+  reward_mode: "delayed"
+  reward_delay_steps: 20
 
 data_cfg:
   replay_capacity: 1000000

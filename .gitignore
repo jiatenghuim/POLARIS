@@ -6,3 +6,4 @@ checkpoints/
 swanlog/
 .swanlab/
 *.log
+/SASR.md

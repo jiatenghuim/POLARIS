@@ -5,7 +5,7 @@
 @File         : Loader.py
 @Author       : Yunchar
 @Description  : Gymnasium-first continuous-control environment factory.
-@Reference    : None.
+@Reference    : SORS delayed-reward protocol.
 """
 
 from typing import Any, Optional
@@ -21,7 +21,8 @@ from Envs.Wrappers import DelayedRewardWrapper, FlatObservationWrapper
 def make_env(
     env_id: str,
     seed: int,
-    delayed_reward_frequency: Optional[int] = None,
+    reward_mode: str = "dense",
+    reward_delay_steps: int = 20,
     render_mode: Optional[str] = None,
 ) -> gym.Env:
     """
@@ -29,7 +30,8 @@ def make_env(
     Args:
         env_id: Registered Gymnasium or Gym environment identifier.
         seed: Reset and action-space seed.
-        delayed_reward_frequency: Optional delayed reward interval.
+        reward_mode: Benchmark reward mode, either dense or delayed.
+        reward_delay_steps: Number of steps between delayed reward emissions.
         render_mode: Optional environment render mode.
     Returns:
         Wrapped continuous-control environment.
@@ -41,9 +43,13 @@ def make_env(
     if not isinstance(env.action_space, gym.spaces.Box):
         env.close()
         raise TypeError("POLARIS-SAC V1 supports only continuous Box action spaces.")
+    normalized_reward_mode = str(reward_mode).lower()
+    if normalized_reward_mode not in {"dense", "delayed"}:
+        env.close()
+        raise ValueError("reward_mode must be either 'dense' or 'delayed'.")
+    if normalized_reward_mode == "delayed":
+        env = DelayedRewardWrapper(env, reward_delay_steps)
     env = FlatObservationWrapper(env)
-    if delayed_reward_frequency is not None and delayed_reward_frequency > 1:
-        env = DelayedRewardWrapper(env, delayed_reward_frequency)
     try:
         env.reset(seed=seed)
     except TypeError:
@@ -51,4 +57,3 @@ def make_env(
         env.reset()
     env.action_space.seed(seed)
     return env
-

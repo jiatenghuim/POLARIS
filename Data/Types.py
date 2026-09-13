@@ -19,6 +19,9 @@ import torch
 class Transition(object):
     """
     Transition collected from environment interaction.
+
+    reward_raw is the unshaped benchmark reward exposed to the agent. In delayed
+    mode it is the delayed reward, never the dense ground-truth diagnostic reward.
     Methods:
         None.
     """
@@ -156,4 +159,3 @@ class PotentialSnapshot(object):
     created_at_env_step: int
     validation_mae: float
     validation_rank_corr: float
-

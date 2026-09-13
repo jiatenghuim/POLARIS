@@ -52,9 +52,20 @@ class Administrator(object):
         self.args = args
         set_seed(args.exp_cfg.seed, args.exp_cfg.deterministic_torch)
         self.device = resolve_device(args.exp_cfg.device)
-        delayed_frequency = args.env_cfg.delayed_reward_frequency
-        self.env = make_env(args.env_cfg.env_id, args.exp_cfg.seed, delayed_frequency)
-        self.eval_env = make_env(args.env_cfg.env_id, args.exp_cfg.seed + 10000, delayed_frequency)
+        reward_mode = str(getattr(args.env_cfg, "reward_mode", "dense"))
+        reward_delay_steps = int(getattr(args.env_cfg, "reward_delay_steps", 20))
+        self.env = make_env(
+            args.env_cfg.env_id,
+            args.exp_cfg.seed,
+            reward_mode=reward_mode,
+            reward_delay_steps=reward_delay_steps,
+        )
+        self.eval_env = make_env(
+            args.env_cfg.env_id,
+            args.exp_cfg.seed + 10000,
+            reward_mode="dense",
+            reward_delay_steps=reward_delay_steps,
+        )
 
         # Parameters
         self.best_raw_return = -float("inf")
@@ -97,6 +108,7 @@ class Administrator(object):
         episode_id = 0
         episode_step = 0
         episode_raw_return = 0.0
+        episode_ground_truth_return = 0.0
         last_episode_return: Optional[float] = None
         last_evaluation_return: Optional[float] = None
         total_env_steps = int(self.args.exp_cfg.total_env_steps)
@@ -122,12 +134,13 @@ class Administrator(object):
                     behavior_log_prob = float(-np.log(action_range).sum())
                 else:
                     action, behavior_log_prob = self.algorithm.take_action(obs)
-                next_obs, reward_raw, terminated, truncated, _ = self._step_env(self.env, action)
+                next_obs, reward_env, terminated, truncated, info = self._step_env(self.env, action)
+                reward_ground_truth = float(info.get("ground_truth_reward", reward_env))
                 next_obs = flatten_observation(next_obs)
                 transition = Transition(
                     obs=obs.copy(),
                     action=action.copy(),
-                    reward_raw=reward_raw,
+                    reward_raw=reward_env,
                     next_obs=next_obs.copy(),
                     terminated=terminated,
                     truncated=truncated,
@@ -138,7 +151,8 @@ class Administrator(object):
                     env_step=env_step,
                 )
                 self.algorithm.add_transition(transition)
-                episode_raw_return += reward_raw
+                episode_raw_return += reward_env
+                episode_ground_truth_return += reward_ground_truth
                 obs = next_obs
                 episode_step += 1
 
@@ -162,6 +176,7 @@ class Administrator(object):
                     metrics.update(
                         {
                             "train/raw_episodic_return": episode_raw_return,
+                            "train/ground_truth_episodic_return": episode_ground_truth_return,
                             "train/episode_length": float(episode_step),
                         }
                     )
@@ -170,6 +185,7 @@ class Administrator(object):
                     episode_id += 1
                     episode_step = 0
                     episode_raw_return = 0.0
+                    episode_ground_truth_return = 0.0
                 if env_step % int(self.args.log_cfg.interval_env_steps) == 0 or terminated or truncated:
                     self.recorder.log(metrics, env_step)
                 evaluation_completed = False
@@ -279,6 +295,10 @@ class Administrator(object):
             )
         else:
             run_name = str(configured_name)
+        reward_mode = str(getattr(self.args.env_cfg, "reward_mode", "dense")).lower()
+        if reward_mode == "delayed":
+            reward_delay_steps = int(getattr(self.args.env_cfg, "reward_delay_steps", 20))
+            run_name = f"Delayed{reward_delay_steps}-{run_name}"
         result_dir = (result_root / run_name).resolve()
         result_dir.mkdir(parents=True, exist_ok=True)
         return result_dir

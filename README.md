@@ -47,6 +47,25 @@ Use `--no-progress` when running in a non-interactive batch system.
 
 Final evaluation and checkpoint selection use raw episodic environment return only. Shaped rewards are computed after replay sampling and are never written back to replay.
 
+## Delayed MuJoCo benchmark
+
+The six MuJoCo-v5 configurations use the SORS-style delayed-reward protocol by
+default and release accumulated rewards every 20 steps. No extra delayed
+environment IDs are registered.
+
+Run the original dense benchmark:
+
+    python Main.py --config Cfgs\Hopper.yaml --reward-mode dense
+
+Run delayed reward with a chosen interval:
+
+    python Main.py --config Cfgs\Hopper.yaml --reward-mode delayed --reward-delay-steps 20
+
+Only the training environment is wrapped. Deterministic evaluation always uses
+the original dense MuJoCo-v5 environment. The dense per-step reward in
+info["ground_truth_reward"] is diagnostic only; replay, the graph teacher, the
+student, and SAC receive only the benchmark reward returned by env.step.
+
 ## Ablations
 
 | Mode | Configuration |

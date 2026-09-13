@@ -14,6 +14,9 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
+import numpy as np
+
+from Envs.Wrappers import DelayedRewardWrapper
 from Utils.Admin import Administrator
 from Utils.Util import load_config
 
@@ -39,7 +42,8 @@ class AdminTest(unittest.TestCase):
         args.mod_cfg.actor_hidden_dims = [16, 16]
         args.mod_cfg.critic_hidden_dims = [16, 16]
         args.env_cfg.env_id = "Pendulum-v1"
-        args.env_cfg.delayed_reward_frequency = None
+        args.env_cfg.reward_mode = "delayed"
+        args.env_cfg.reward_delay_steps = 20
         args.exp_cfg.device = "cpu"
         args.exp_cfg.total_env_steps = 12
         args.exp_cfg.evaluation.interval_env_steps = 12
@@ -52,6 +56,8 @@ class AdminTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="polaris_smoke_") as directory:
             args.exp_cfg.result_dir = directory
             administrator = Administrator(args)
+            self.assertIsInstance(administrator.env.env, DelayedRewardWrapper)
+            self.assertNotIsInstance(administrator.eval_env.env, DelayedRewardWrapper)
             terminal_output = io.StringIO()
             with redirect_stderr(terminal_output):
                 administrator.run()
@@ -61,6 +67,10 @@ class AdminTest(unittest.TestCase):
             self.assertTrue((run_dir / "config.json").exists())
             self.assertIn("Pendulum-v1 | A0", terminal_output.getvalue())
             self.assertIn("potential_v", terminal_output.getvalue())
+            np.testing.assert_array_equal(
+                administrator.algorithm.replay_buffer.raw_reward_copy(),
+                np.zeros(args.exp_cfg.total_env_steps, dtype=np.float32),
+            )
 
 
 if __name__ == "__main__":

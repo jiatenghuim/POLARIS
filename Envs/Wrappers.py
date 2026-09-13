@@ -8,7 +8,7 @@
 @Reference    : None.
 """
 
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -57,10 +57,9 @@ class DelayedRewardWrapper(gym.Wrapper):
         1. __init__: Initialization.
         2. reset: Reset the delayed reward accumulator.
         3. step: Apply delayed reward emission while preserving termination semantics.
-        4. _delay: Update the accumulator and emit a delayed reward when required.
     """
 
-    def __init__(self, env: gym.Env, reward_frequency: int) -> None:
+    def __init__(self, env: gym.Env, reward_frequency: int = 20) -> None:
         """
         Initialization.
         Args:
@@ -74,8 +73,8 @@ class DelayedRewardWrapper(gym.Wrapper):
         self.reward_frequency = int(reward_frequency)
 
         # Parameters
-        self.accumulated_reward = 0.0
-        self.elapsed_steps = 0
+        self._accumulated_reward = 0.0
+        self._step_count = 0
 
     def reset(self, **kwargs: Any) -> Any:
         """
@@ -85,45 +84,32 @@ class DelayedRewardWrapper(gym.Wrapper):
         Returns:
             Base environment reset result.
         """
-        self.accumulated_reward = 0.0
-        self.elapsed_steps = 0
+        self._accumulated_reward = 0.0
+        self._step_count = 0
         return self.env.reset(**kwargs)
 
-    def step(self, action: np.ndarray) -> Any:
+    def step(self, action: np.ndarray) -> tuple[Any, float, bool, bool, dict[str, Any]]:
         """
         Apply delayed reward emission while preserving termination semantics.
         Args:
             action: Environment action.
         Returns:
-            Environment step tuple using the base API version.
+            Gymnasium observation, delayed reward, termination, truncation, and information.
         """
-        result = self.env.step(action)
-        if len(result) == 5:
-            observation, reward, terminated, truncated, info = result
-            done = bool(terminated or truncated)
-            delayed_reward, info = self._delay(float(reward), done, info)
-            return observation, delayed_reward, terminated, truncated, info
-        observation, reward, done, info = result
-        delayed_reward, info = self._delay(float(reward), bool(done), info)
-        return observation, delayed_reward, done, info
-
-    def _delay(self, reward: float, done: bool, info: Dict[str, Any]) -> Tuple[float, Dict[str, Any]]:
-        """
-        Update the accumulator and emit a delayed reward when required.
-        Args:
-            reward: Immediate base environment reward.
-            done: Whether the episode ended.
-            info: Base environment information mapping.
-        Returns:
-            Emitted reward and augmented information mapping.
-        """
-        self.accumulated_reward += reward
-        self.elapsed_steps += 1
-        emitted_reward = 0.0
-        if done or self.elapsed_steps >= self.reward_frequency:
-            emitted_reward = self.accumulated_reward
-            self.accumulated_reward = 0.0
-            self.elapsed_steps = 0
+        observation, ground_truth_reward, terminated, truncated, info = self.env.step(action)
+        ground_truth_reward = float(ground_truth_reward)
+        self._step_count += 1
+        self._accumulated_reward += ground_truth_reward
+        reward_released = bool(
+            self._step_count % self.reward_frequency == 0 or terminated or truncated
+        )
+        if reward_released:
+            delayed_reward = self._accumulated_reward
+            self._accumulated_reward = 0.0
+        else:
+            delayed_reward = 0.0
         updated_info = dict(info)
-        updated_info["reward_undelayed"] = reward
-        return emitted_reward, updated_info
+        updated_info["ground_truth_reward"] = ground_truth_reward
+        updated_info["delayed_reward"] = float(delayed_reward)
+        updated_info["reward_released"] = reward_released
+        return observation, float(delayed_reward), terminated, truncated, updated_info
