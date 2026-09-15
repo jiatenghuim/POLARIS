@@ -91,6 +91,9 @@ class ReplayBatch(object):
 class PotentialPrediction(object):
     """
     Beta potential prediction and uncertainty statistics.
+
+    raw_mean and support are populated only by the V2 support-aware shaping
+    wrapper. Teacher and student networks leave them as None.
     Methods:
         None.
     """
@@ -101,6 +104,8 @@ class PotentialPrediction(object):
     variance: torch.Tensor
     concentration: torch.Tensor
     version: int = 0
+    raw_mean: Optional[torch.Tensor] = None
+    support: Optional[torch.Tensor] = None
 
 
 @dataclass(frozen=True)
