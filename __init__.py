@@ -4,9 +4,8 @@
 @Project      : POLARIS
 @File         : __init__.py
 @Author       : Yunchar
-@Description  : POLARIS-SAC package.
+@Description  : Off-Policy UGR-DQN experiments.
 @Reference    : None.
 """
 
-__version__ = "1.0.0"
-
+__version__ = "2.0.0"

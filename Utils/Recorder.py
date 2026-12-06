@@ -8,8 +8,10 @@
 """
 
 import json
+import os
+import time
 from pathlib import Path
-from typing import Dict, Optional
+from urllib.parse import urlsplit
 
 
 class Recorder:
@@ -46,21 +48,36 @@ class Recorder:
 
         # Parameters
         self.metrics_path = self.result_dir / "metrics.jsonl"
+        self.status_path = self.result_dir / "swanlab_status.json"
+        self.last_status_time = -float('inf')
+        self.last_sync_error = None
 
         # Components
         self.swanlab = None
+        self.run = None
         if use_swanlab:
             try:
                 import swanlab
 
-                swanlab.merge_settings({"probe": {"monitor": False}})
-                swanlab.init(
+                logging = config.get('log_cfg', {})
+                settings = swanlab.Settings(
+                    interactive=False,
+                    on_online_error='offline',
+                    probe={'monitor': False},
+                    terminal={'proxy_type': 'stdout'},
+                    core={'record_batch': logging.get('swanlab_record_batch', 512),
+                          'record_interval': logging.get('swanlab_record_interval_seconds', 5.0)},
+                )
+                self.run = swanlab.init(
                     project=project,
                     workspace=workspace,
                     experiment_name=run_name,
                     config=config,
+                    mode=os.environ.get('SWANLAB_MODE', logging.get('swanlab_mode', 'online')),
+                    settings=settings,
                 )
                 self.swanlab = swanlab
+                self._write_swanlab_status()
             except (ImportError, RuntimeError) as error:
                 print(f"SwanLab disabled: {error}")
 
@@ -78,11 +95,49 @@ class Recorder:
         with self.metrics_path.open("a", encoding="utf-8") as file:
             file.write(json.dumps(record, ensure_ascii=False) + "\n")
         if self.swanlab is not None:
-            self.swanlab.log(metrics, step=env_step)
+            try:
+                self.swanlab.log(metrics, step=env_step)
+                self.last_sync_error = None
+            except (OSError, RuntimeError) as error:
+                self.last_sync_error = type(error).__name__
+                print(f'SwanLab logging error ({self.last_sync_error}); metrics retained at {self.metrics_path}.')
+            self._write_swanlab_status()
+
+    def _write_swanlab_status(self, force: bool = False) -> None:
+        """Expose SDK retry diagnostics locally without tokens or signed object URLs."""
+        now = time.monotonic()
+        if self.run is None or (not force and now - self.last_status_time < 30.0):
+            return
+        self.last_status_time = now
+        status = {'mode': self.run.mode, 'run_id': self.run.id, 'pending_records': None, 'failures': []}
+        status['last_sync_error'] = self.last_sync_error
+        # SwanLab 0.10.x has no public upload-health API. Treat optional internal
+        # diagnostics as best effort so future SDK changes cannot break training.
+        transport = getattr(getattr(self.run, '_core', None), '_transport', None)
+        if transport is not None:
+            try:
+                status['pending_records'] = len(transport.pending_records())
+                for failure in transport.last_failures():
+                    error = failure.exception
+                    request = getattr(error, 'request', None)
+                    status['failures'].append({
+                        'exception': type(error).__name__, 'http_status': failure.status,
+                        'host': urlsplit(getattr(request, 'url', '') or '').hostname,
+                        'record_types': sorted({record.WhichOneof('record_type') or 'unknown'
+                                                for record in failure.records}),
+                    })
+            except (AttributeError, TypeError, ValueError):
+                status['diagnostics_unavailable'] = True
+        self.status_path.write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
 
     def close(self) -> None:
         """
         Finish the optional SwanLab run.
         """
         if self.swanlab is not None:
-            self.swanlab.finish()
+            try:
+                self.swanlab.finish()
+            except (OSError, RuntimeError) as error:
+                self.last_sync_error = type(error).__name__
+                print(f'SwanLab finish error ({self.last_sync_error}); local logs are retained for later sync.')
+            self._write_swanlab_status(force=True)

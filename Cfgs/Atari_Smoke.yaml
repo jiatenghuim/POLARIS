@@ -1,0 +1,20 @@
+base: Atari.yaml
+alg_cfg:
+  learning_starts: 64
+  batch_size: 32
+  target_update_interval: 128
+  exploration_steps: 512
+  chunk_count: 4
+  chunk_len: 8
+env_cfg:
+  max_episode_steps: 1024
+  noop_max: 5
+data_cfg:
+  replay_capacity: 2048
+exp_cfg:
+  total_env_steps: 512
+  evaluation:
+    interval_env_steps: 256
+    episodes: 1
+log_cfg:
+  interval_env_steps: 64

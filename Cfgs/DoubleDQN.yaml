@@ -1,0 +1,3 @@
+base: MiniGrid.yaml
+alg_cfg:
+  method_type: "DoubleDQN"

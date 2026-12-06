@@ -4,14 +4,15 @@
 @Project      : POLARIS
 @File         : Util.py
 @Author       : Yunchar
-@Description  : Configuration, reproducibility, statistics, and tensor helpers.
+@Description  : Configuration inheritance, reproducibility, and target updates.
 @Reference    : None.
 """
 
+import importlib.util
 import random
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
+from typing import Any
 
 import numpy as np
 import torch
@@ -19,183 +20,87 @@ import yaml
 
 
 def dictionary_to_namespace(value: Any) -> Any:
-    """
-    Recursively convert dictionaries to attribute namespaces.
-    Args:
-        value: Arbitrary nested configuration value.
-    Returns:
-        Namespace-converted value.
-    """
-    if isinstance(value, Mapping):
+    """Recursively expose dictionary keys as configuration attributes."""
+    if isinstance(value, dict):
         return SimpleNamespace(**{key: dictionary_to_namespace(item) for key, item in value.items()})
     if isinstance(value, list):
         return [dictionary_to_namespace(item) for item in value]
     return value
 
 
+def namespace_to_dictionary(value: Any) -> Any:
+    """Convert a nested configuration into JSON/YAML serializable dictionaries."""
+    if isinstance(value, SimpleNamespace):
+        return {key: namespace_to_dictionary(item) for key, item in vars(value).items()}
+    if isinstance(value, list):
+        return [namespace_to_dictionary(item) for item in value]
+    return value
+
+
 def load_config(config_path: str) -> SimpleNamespace:
     """
-    Load a YAML experiment configuration.
+    Load YAML, recursively merging optional base configurations relative to each file.
     Args:
-        config_path: YAML file path.
+        config_path: Experiment YAML path.
     Returns:
-        Nested attribute namespace aligned with YAML fields.
+        Fully resolved nested namespace, including its source path.
     """
+    def merge(base: dict, override: dict) -> dict:
+        """Recursively replace only specified keys."""
+        result = dict(base)
+        for key, value in override.items():
+            result[key] = merge(result[key], value) if isinstance(value, dict) and isinstance(result.get(key), dict) else value
+        return result
+    def read(path: Path, visited: set[Path]) -> dict:
+        """Resolve relative base files and reject cyclic inheritance."""
+        if path in visited:
+            raise ValueError(f'Cyclic configuration inheritance: {path}')
+        with path.open(encoding='utf-8') as file:
+            config = yaml.safe_load(file)
+        if not isinstance(config, dict):
+            raise ValueError('The root YAML value must be a mapping.')
+        base = config.pop('base', None)
+        if base is not None:
+            config = merge(read((path.parent / base).resolve(), visited | {path}), config)
+        return config
     path = Path(config_path).expanduser().resolve()
-    with path.open("r", encoding="utf-8") as file:
-        payload = yaml.safe_load(file)
-    if not isinstance(payload, dict):
-        raise ValueError("The root YAML value must be a mapping.")
-    config = dictionary_to_namespace(payload)
+    config = dictionary_to_namespace(read(path, set()))
     config.config_path = str(path)
     return config
 
 
+def prepare_torch() -> None:
+    """Load Triton's native extension before CUDA initialization in the existing durnd environment."""
+    if torch.version.cuda is not None and importlib.util.find_spec('triton') is not None:
+        import triton  # noqa: F401
+
+
 def set_seed(seed: int, deterministic: bool = True) -> None:
-    """
-    Set Python, NumPy, and PyTorch random seeds.
-    Args:
-        seed: Random seed.
-        deterministic: Whether to request deterministic PyTorch kernels.
-    """
+    """Seed collection and learning; request deterministic cuDNN kernels."""
+    prepare_torch()
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    if deterministic:
-        torch.backends.cudnn.benchmark = False
-        torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = not deterministic
+    torch.backends.cudnn.deterministic = deterministic
 
 
 def resolve_device(device_name: str) -> torch.device:
-    """
-    Resolve a configured device with safe CUDA fallback.
-    Args:
-        device_name: Device string such as auto, cuda, cuda:0, or cpu.
-    Returns:
-        Available PyTorch device.
-    """
-    if device_name == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if device_name.startswith("cuda") and not torch.cuda.is_available():
-        return torch.device("cpu")
-    return torch.device(device_name)
-
-
-def discounted_return(rewards: np.ndarray, gamma: float) -> np.ndarray:
-    """
-    Compute discounted returns with float64 reverse accumulation.
-    Args:
-        rewards: Time-ordered raw rewards.
-        gamma: Discount factor.
-    Returns:
-        Float32 discounted return for every time step.
-    """
-    returns = np.zeros_like(rewards, dtype=np.float64)
-    running = 0.0
-    for index in reversed(range(len(rewards))):
-        running = float(rewards[index]) + gamma * running
-        returns[index] = running
-    return returns.astype(np.float32)
-
-
-def hard_update(target: torch.nn.Module, source: torch.nn.Module) -> None:
-    """
-    Copy all source parameters and buffers into a target module.
-    Args:
-        target: Target module.
-        source: Source module.
-    """
-    target.load_state_dict(source.state_dict())
+    """Resolve auto devices and fail explicitly if an explicitly requested GPU is unavailable."""
+    if device_name == 'auto':
+        return torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
+    device = torch.device(device_name)
+    if device.type == 'cuda' and not torch.cuda.is_available():
+        raise RuntimeError('CUDA was explicitly requested but is unavailable.')
+    return device
 
 
 def soft_update(target: torch.nn.Module, source: torch.nn.Module, tau: float) -> None:
-    """
-    Apply a Polyak update to module parameters and copy buffers.
-    Args:
-        target: Target module.
-        source: Source module.
-        tau: Source interpolation coefficient.
-    """
+    """Interpolate parameters and copy buffers without building autograd graphs."""
     with torch.no_grad():
         for target_parameter, source_parameter in zip(target.parameters(), source.parameters()):
-            target_parameter.mul_(1.0 - tau).add_(source_parameter, alpha=tau)
+            target_parameter.lerp_(source_parameter, tau)
         for target_buffer, source_buffer in zip(target.buffers(), source.buffers()):
             target_buffer.copy_(source_buffer)
-
-
-def rankdata(values: np.ndarray) -> np.ndarray:
-    """
-    Compute average ranks with deterministic tie handling.
-    Args:
-        values: One-dimensional values.
-    Returns:
-        Float64 average ranks.
-    """
-    values = np.asarray(values).reshape(-1)
-    order = np.argsort(values, kind="mergesort")
-    sorted_values = values[order]
-    ranks = np.empty(values.size, dtype=np.float64)
-    start = 0
-    while start < values.size:
-        end = start + 1
-        while end < values.size and sorted_values[end] == sorted_values[start]:
-            end += 1
-        ranks[order[start:end]] = 0.5 * (start + end - 1)
-        start = end
-    return ranks
-
-
-def spearman_correlation(left: np.ndarray, right: np.ndarray) -> float:
-    """
-    Compute Spearman rank correlation without SciPy.
-    Args:
-        left: First one-dimensional sample.
-        right: Second one-dimensional sample.
-    Returns:
-        Rank correlation, or zero for a constant or undersized sample.
-    """
-    if np.asarray(left).size < 2 or np.asarray(right).size < 2:
-        return 0.0
-    left_rank = rankdata(np.asarray(left))
-    right_rank = rankdata(np.asarray(right))
-    if left_rank.std() < 1e-12 or right_rank.std() < 1e-12:
-        return 0.0
-    return float(np.corrcoef(left_rank, right_rank)[0, 1])
-
-
-def make_split_masks(
-    count: int,
-    validation_fraction: float,
-    seed: int,
-) -> Tuple[torch.Tensor, torch.Tensor]:
-    """
-    Create deterministic complementary node train and validation masks.
-    Args:
-        count: Number of nodes.
-        validation_fraction: Fraction assigned to validation.
-        seed: Split seed.
-    Returns:
-        Boolean train and validation masks.
-    """
-    if count < 2:
-        raise ValueError("At least two nodes are required for a train-validation split.")
-    validation_count = min(count - 1, max(1, int(round(count * validation_fraction))))
-    permutation = np.random.default_rng(seed).permutation(count)
-    validation_indices = permutation[:validation_count]
-    validation_mask = torch.zeros(count, dtype=torch.bool)
-    validation_mask[torch.as_tensor(validation_indices, dtype=torch.long)] = True
-    return ~validation_mask, validation_mask
-
-
-def flatten_observation(observation: np.ndarray) -> np.ndarray:
-    """
-    Convert an observation into a contiguous one-dimensional float32 vector.
-    Args:
-        observation: Environment observation.
-    Returns:
-        Flattened observation.
-    """
-    return np.asarray(observation, dtype=np.float32).reshape(-1)
-

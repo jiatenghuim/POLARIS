@@ -4,7 +4,7 @@
 @Project      : POLARIS
 @File         : __init__.py
 @Author       : Yunchar
-@Description  : Experiment administration and general utilities.
+@Description  : Configuration, logging, and experiment administration.
 @Reference    : None.
 """
 

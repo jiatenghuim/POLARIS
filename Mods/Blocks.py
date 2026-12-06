@@ -26,7 +26,8 @@ def initialize_linear(module: nn.Module, gain: float = 1.0) -> nn.Module:
     for layer in module.modules():
         if isinstance(layer, nn.Linear):
             nn.init.orthogonal_(layer.weight, gain=gain)
-            nn.init.zeros_(layer.bias)
+            if layer.bias is not None:
+                nn.init.zeros_(layer.bias)
     return module
 
 

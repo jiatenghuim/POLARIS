@@ -1,0 +1,3 @@
+base: MiniGrid.yaml
+env_cfg:
+  env_id: "MiniGrid-MultiRoom-N4-S5-v1"

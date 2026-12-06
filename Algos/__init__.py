@@ -4,12 +4,11 @@
 @Project      : POLARIS
 @File         : __init__.py
 @Author       : Yunchar
-@Description  : POLARIS intelligent decision algorithms.
+@Description  : Discrete-action baselines and graph reward shaping.
 @Reference    : None.
 """
 
-from Algos.POLARIS import POLARIS
-from Algos.SAC import SAC
+from Algos.DQN import DQN
+from Algos.UGRDQN import UGRDQN
 
-__all__ = ["POLARIS", "SAC"]
-
+__all__ = ["DQN", "UGRDQN"]

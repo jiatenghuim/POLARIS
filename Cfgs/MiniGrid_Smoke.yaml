@@ -1,0 +1,20 @@
+base: MiniGrid.yaml
+alg_cfg:
+  learning_starts: 64
+  batch_size: 32
+  target_update_interval: 128
+  exploration_steps: 1024
+  chunk_count: 4
+  chunk_len: 8
+env_cfg:
+  env_id: "MiniGrid-Empty-5x5-v0"
+  max_episode_steps: 100
+data_cfg:
+  replay_capacity: 2048
+exp_cfg:
+  total_env_steps: 1024
+  evaluation:
+    interval_env_steps: 512
+    episodes: 2
+log_cfg:
+  interval_env_steps: 64

@@ -4,7 +4,7 @@
 @Project      : POLARIS
 @File         : __init__.py
 @Author       : Yunchar
-@Description  : POLARIS unit and integration tests.
+@Description  : UGR-DQN unit and integration tests.
 @Reference    : None.
 """
 

@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import swanlab
-import yaml
+from Utils.Util import load_config
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-DEFAULT_CONFIG = PROJECT_ROOT / "Cfgs" / "POLARIS_SAC.yaml"
+DEFAULT_CONFIG = PROJECT_ROOT / "Cfgs" / "MiniGrid.yaml"
 DEFAULT_LOG_DIR = PROJECT_ROOT / "swanlog"
 MANIFEST_NAME = ".uploaded_to_swanlab.json"
 DEFAULT_ACTIVE_WINDOW_SECONDS = 120
@@ -28,13 +28,10 @@ def configure_console_encoding() -> None:
 
 
 def load_destination(config_path: Path) -> tuple[str, str]:
-    """Read the SwanLab workspace and project from a POLARIS YAML config."""
-    with config_path.open("r", encoding="utf-8") as config_file:
-        config = yaml.safe_load(config_file) or {}
-
-    log_config = config.get("log_cfg", {})
-    project = log_config.get("project")
-    workspace = log_config.get("workspace")
+    """Read the destination from a fully resolved UGR-DQN YAML config."""
+    log_config = load_config(str(config_path)).log_cfg
+    project = log_config.project
+    workspace = log_config.workspace
     if not project or not workspace:
         raise ValueError(
             f"{config_path} must define both log_cfg.project and log_cfg.workspace."
@@ -87,7 +84,7 @@ def save_manifest(manifest_path: Path, manifest: dict[str, Any]) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Upload local SwanLab runs to the workspace and project in a POLARIS config."
+        description="Upload local SwanLab runs to the workspace and project in a UGR-DQN config."
     )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--log-dir", type=Path, default=DEFAULT_LOG_DIR)

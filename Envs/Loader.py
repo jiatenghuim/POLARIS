@@ -4,56 +4,56 @@
 @Project      : POLARIS
 @File         : Loader.py
 @Author       : Yunchar
-@Description  : Gymnasium-first continuous-control environment factory.
-@Reference    : SORS delayed-reward protocol.
+@Description  : Discrete MiniGrid and Atari environment factory.
+@Reference    : Farama MiniGrid and Arcade Learning Environment documentation.
 """
 
-from typing import Any, Optional
+from types import SimpleNamespace
 
-try:
-    import gymnasium as gym
-except ImportError:
-    import gym
+import gymnasium as gym
 
-from Envs.Wrappers import DelayedRewardWrapper, FlatObservationWrapper
+from Envs.Wrappers import FireResetWrapper, MiniGridImageWrapper, RawRewardWrapper
 
 
-def make_env(
-    env_id: str,
-    seed: int,
-    reward_mode: str = "dense",
-    reward_delay_steps: int = 20,
-    render_mode: Optional[str] = None,
-) -> gym.Env:
+def make_env(config: SimpleNamespace, seed: int, evaluation: bool = False) -> gym.Env:
     """
-    Create a seeded flat-observation continuous-control environment.
+    Construct single-frame uint8 observations and preserve true termination flags.
     Args:
-        env_id: Registered Gymnasium or Gym environment identifier.
-        seed: Reset and action-space seed.
-        reward_mode: Benchmark reward mode, either dense or delayed.
-        reward_delay_steps: Number of steps between delayed reward emissions.
-        render_mode: Optional environment render mode.
+        config: Environment family, ID, preprocessing, and time limits.
+        seed: Independent action-space seed; reset seeds are applied by the administrator.
+        evaluation: Disable training reward clipping for raw-score evaluation.
     Returns:
-        Wrapped continuous-control environment.
+        Wrapped discrete-action Gymnasium environment.
     """
-    kwargs: dict[str, Any] = {}
-    if render_mode is not None:
-        kwargs["render_mode"] = render_mode
-    env = gym.make(env_id, **kwargs)
-    if not isinstance(env.action_space, gym.spaces.Box):
+    kwargs = {}
+    if config.max_episode_steps is not None:
+        kwargs['max_episode_steps'] = config.max_episode_steps
+    if config.family == 'minigrid':
+        import minigrid  # noqa: F401
+        from minigrid.wrappers import ImgObsWrapper
+        if config.max_episode_steps is not None:
+            # MiniGrid also terminates internally using max_steps. An outer
+            # TimeLimit alone cannot extend its native horizon (N6 defaults to 120).
+            kwargs['max_steps'] = config.max_episode_steps
+        env = MiniGridImageWrapper(ImgObsWrapper(gym.make(config.env_id, **kwargs)))
+    elif config.family == 'atari':
+        import ale_py
+        gym.register_envs(ale_py)
+        env = gym.make(config.env_id, frameskip=1, repeat_action_probability=config.sticky_action_probability,
+                       full_action_space=False, **kwargs)
+        env = gym.wrappers.AtariPreprocessing(
+            env, noop_max=config.noop_max, frame_skip=config.frame_skip, screen_size=84,
+            terminal_on_life_loss=False, grayscale_obs=True, scale_obs=False)
+        if 'FIRE' in env.unwrapped.get_action_meanings():
+            env = FireResetWrapper(env)
+        env = RawRewardWrapper(env, clip_reward=config.clip_rewards and not evaluation)
+    else:
+        raise ValueError(f'Unsupported environment family: {config.family}')
+    if not isinstance(env.action_space, gym.spaces.Discrete):
         env.close()
-        raise TypeError("POLARIS-SAC V1 supports only continuous Box action spaces.")
-    normalized_reward_mode = str(reward_mode).lower()
-    if normalized_reward_mode not in {"dense", "delayed"}:
+        raise TypeError('DQN requires discrete actions.')
+    if config.family == 'atari' and config.stack_size != 4:
         env.close()
-        raise ValueError("reward_mode must be either 'dense' or 'delayed'.")
-    if normalized_reward_mode == "delayed":
-        env = DelayedRewardWrapper(env, reward_delay_steps)
-    env = FlatObservationWrapper(env)
-    try:
-        env.reset(seed=seed)
-    except TypeError:
-        env.seed(seed)
-        env.reset()
+        raise ValueError('Atari configurations require four lazily reconstructed frames.')
     env.action_space.seed(seed)
     return env

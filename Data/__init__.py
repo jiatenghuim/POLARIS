@@ -4,21 +4,11 @@
 @Project      : POLARIS
 @File         : __init__.py
 @Author       : Yunchar
-@Description  : Data structures and replay storage.
+@Description  : Compact image replay and aligned chunk batches.
 @Reference    : None.
 """
 
-from Data.Buffers import AgentReplayBuffer, RecentTrajectoryWindow
-from Data.Types import GraphBatch, PotentialPrediction, PotentialSnapshot, ReplayBatch, Trajectory, Transition
+from Data.Buffers import ReplayBuffer
+from Data.Types import ChunkBatch, PotentialPrediction
 
-__all__ = [
-    "AgentReplayBuffer",
-    "GraphBatch",
-    "PotentialPrediction",
-    "PotentialSnapshot",
-    "RecentTrajectoryWindow",
-    "ReplayBatch",
-    "Trajectory",
-    "Transition",
-]
-
+__all__ = ["ReplayBuffer", "ChunkBatch", "PotentialPrediction"]

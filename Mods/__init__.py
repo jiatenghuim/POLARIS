@@ -4,13 +4,11 @@
 @Project      : POLARIS
 @File         : __init__.py
 @Author       : Yunchar
-@Description  : Neural models for SAC and the graph potential system.
+@Description  : Image Q networks and Beta graph models.
 @Reference    : None.
 """
 
-from Mods.Actors import GaussianActor
-from Mods.Critics import TwinQCritic
-from Mods.Potentials import BetaGraphTeacher, BetaPotentialStudent, StateEncoder
+from Mods.QNetworks import QNetwork
+from Mods.Potentials import BetaUGR
 
-__all__ = ["BetaGraphTeacher", "BetaPotentialStudent", "GaussianActor", "StateEncoder", "TwinQCritic"]
-
+__all__ = ["QNetwork", "BetaUGR"]

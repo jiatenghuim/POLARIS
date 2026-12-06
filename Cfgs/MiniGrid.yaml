@@ -1,0 +1,76 @@
+alg_cfg:
+  method_type: "UGR-DQN"
+  gamma: 0.99
+  lr: 0.0001
+  learning_starts: 5000
+  train_frequency: 4
+  batch_size: 256
+  max_grad_norm: 10.0
+  target_update_interval: 1000
+  target_tau: 1.0
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  exploration_steps: 100000
+  chunk_count: 16
+  chunk_len: 16
+  n_step: 3
+  mixing_lambda: 0.6
+  shaping_scale: 0.1
+  potential_mode: "optimistic"
+  optimism: 1.0
+  shaped_gradient_scale: 0.5
+  graph:
+    temporal_edges: true
+    similarity_edges: true
+    similarity_weight: 0.05
+    sigma: 0.2
+    knn_k: 8
+    cross_episode_only: false
+    weight_mode: "freshness"
+    freshness_kappa: 1.0
+    temperature: 1.0
+  beta:
+    lr: 0.0003
+    kl_weight: 0.001
+    target_tau: 0.01
+    update_interval: 4
+    require_observed_reward: true
+  return_normalizer:
+    lower_quantile: 0.05
+    upper_quantile: 0.95
+    ema_decay: 0.99
+    epsilon: 0.001
+    min_range: 0.000001
+mod_cfg:
+  feature_dim: 128
+  graph_hidden_dims: [64, 32]
+env_cfg:
+  family: "minigrid"
+  env_id: "MiniGrid-DoorKey-8x8-v0"
+  stack_size: 1
+  max_episode_steps: null
+  frame_skip: 4
+  noop_max: 30
+  sticky_action_probability: 0.0
+  clip_rewards: false
+data_cfg:
+  replay_capacity: 100000
+exp_cfg:
+  seed: 0
+  device: "auto"
+  deterministic_torch: true
+  torch_threads: 1
+  total_env_steps: 1000000
+  result_dir: "./Results/"
+  evaluation:
+    interval_env_steps: 10000
+    episodes: 10
+log_cfg:
+  use_swanlab: true
+  use_tqdm: true
+  project: "ugrdqn"
+  workspace: "wuzhe49"
+  interval_env_steps: 1000
+  swanlab_mode: "online"
+  swanlab_record_batch: 512
+  swanlab_record_interval_seconds: 5.0

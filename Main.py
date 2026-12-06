@@ -4,49 +4,78 @@
 @Project      : POLARIS
 @File         : Main.py
 @Author       : Yunchar
-@Description  : Thin YAML-driven POLARIS experiment entry point.
-@Reference    : None.
+@Description  : YAML-driven UGR-DQN, DQN, and Double DQN experiment entry point.
+@Reference    : Off-Policy UGR-DQN.
 """
 
 import argparse
+import json
+import os
 from pathlib import Path
 
+import torch
+
 from Utils.Admin import Administrator
-from Utils.Util import load_config
+from Utils.Util import load_config, prepare_torch
 
 
 def main() -> None:
-    """
-    Load YAML configuration, apply minimal CLI overrides, and run the administrator.
-    """
-    default_config = Path(__file__).resolve().parent / "Cfgs" / "POLARIS_SAC.yaml"
-    parser = argparse.ArgumentParser(description="Train POLARIS-SAC V1.")
-    parser.add_argument("--config", type=str, default=str(default_config))
-    parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--device", type=str, default=None)
-    parser.add_argument("--total-env-steps", type=int, default=None)
-    parser.add_argument("--ablation", choices=["A0", "A1", "A2", "A3", "A4", "A5", "A6"], default=None)
-    parser.add_argument("--reward-mode", choices=["dense", "delayed"], default=None)
-    parser.add_argument("--reward-delay-steps", type=int, default=None)
-    parser.add_argument("--no-progress", action="store_true", help="Disable the tqdm terminal progress bar.")
-    cli_args = parser.parse_args()
-    args = load_config(cli_args.config)
-    if cli_args.seed is not None:
-        args.exp_cfg.seed = cli_args.seed
-    if cli_args.device is not None:
-        args.exp_cfg.device = cli_args.device
-    if cli_args.total_env_steps is not None:
-        args.exp_cfg.total_env_steps = cli_args.total_env_steps
-    if cli_args.ablation is not None:
-        args.alg_cfg.ablation = cli_args.ablation
-    if cli_args.reward_mode is not None:
-        args.env_cfg.reward_mode = cli_args.reward_mode
-    if cli_args.reward_delay_steps is not None:
-        args.env_cfg.reward_delay_steps = cli_args.reward_delay_steps
-    if cli_args.no_progress:
+    """Resolve experiment overrides and train, or evaluate a saved checkpoint."""
+    prepare_torch()
+    default_config = Path(__file__).resolve().parent / 'Cfgs' / 'MiniGrid.yaml'
+    parser = argparse.ArgumentParser(description='Train Off-Policy UGR-DQN or discrete-control baselines.')
+    parser.add_argument('--config', default=str(default_config))
+    parser.add_argument('--method', choices=['DQN', 'DoubleDQN', 'UGR-DQN'])
+    parser.add_argument('--seed', type=int)
+    parser.add_argument('--device')
+    parser.add_argument('--total-env-steps', type=int)
+    parser.add_argument('--env-id')
+    parser.add_argument('--potential-mode', choices=['optimistic', 'thompson', 'mean'])
+    parser.add_argument('--no-progress', action='store_true')
+    parser.add_argument('--no-swanlab', action='store_true')
+    parser.add_argument('--swanlab-mode', choices=['online', 'offline'])
+    parser.add_argument('--eval-only', action='store_true')
+    parser.add_argument('--checkpoint', type=Path)
+    cli = parser.parse_args()
+    if cli.eval_only and cli.checkpoint is None:
+        parser.error('--eval-only requires --checkpoint')
+    if cli.checkpoint is not None and not cli.eval_only:
+        parser.error('--checkpoint is currently supported for evaluation only')
+    args = load_config(cli.config)
+    for name in ['seed', 'device', 'total_env_steps']:
+        if getattr(cli, name) is not None:
+            setattr(args.exp_cfg, name, getattr(cli, name))
+    if cli.method is not None:
+        args.alg_cfg.method_type = cli.method
+    if cli.env_id is not None:
+        args.env_cfg.env_id = cli.env_id
+    if cli.potential_mode is not None:
+        args.alg_cfg.potential_mode = cli.potential_mode
+    if cli.no_progress:
         args.log_cfg.use_tqdm = False
-    Administrator(args).run()
+    if cli.no_swanlab or cli.eval_only:
+        args.log_cfg.use_swanlab = False
+    if cli.swanlab_mode is not None:
+        # CLI explicitly overrides a shell-wide SWANLAB_MODE setting.
+        os.environ['SWANLAB_MODE'] = cli.swanlab_mode
+        args.log_cfg.swanlab_mode = cli.swanlab_mode
+    administrator = Administrator(args)
+    if cli.eval_only:
+        try:
+            checkpoint = torch.load(cli.checkpoint, map_location=administrator.device, weights_only=False)
+            saved_env = checkpoint['config']['env_cfg']
+            current_env = vars(args.env_cfg)
+            if saved_env != current_env:
+                raise ValueError('Checkpoint environment/preprocessing does not match the supplied configuration.')
+            administrator.algorithm.load_checkpoint(checkpoint)
+            result = administrator.evaluate(args.exp_cfg.evaluation.episodes)
+            administrator.recorder.log(result, int(checkpoint['env_step']))
+            print(json.dumps(result), flush=True)
+        finally:
+            administrator.close()
+    else:
+        administrator.run()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

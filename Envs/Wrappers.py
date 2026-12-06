@@ -4,112 +4,102 @@
 @Project      : POLARIS
 @File         : Wrappers.py
 @Author       : Yunchar
-@Description  : Delayed-reward and flat-observation environment wrappers.
-@Reference    : None.
+@Description  : Compact image observations, Atari startup, and online frame histories.
+@Reference    : MiniGrid ImgObsWrapper; Gymnasium AtariPreprocessing.
 """
 
-from typing import Any
+from collections import deque
 
+import gymnasium as gym
 import numpy as np
 
-try:
-    import gymnasium as gym
-except ImportError:
-    import gym
 
-
-class FlatObservationWrapper(gym.ObservationWrapper):
+class MiniGridImageWrapper(gym.ObservationWrapper):
     """
-    Flatten finite-dimensional Box observations for MLP agents.
+    Convert symbolic MiniGrid images from HWC to CHW without float replay storage.
     Methods:
         1. __init__: Initialization.
-        2. observation: Flatten one observation.
+        2. observation: Return a contiguous uint8 grid image.
     """
 
     def __init__(self, env: gym.Env) -> None:
-        """
-        Initialization.
-        Args:
-            env: Base environment with a Box observation space.
-        """
+        """Initialize the CHW observation space after ImgObsWrapper."""
         super().__init__(env)
-        if not isinstance(env.observation_space, gym.spaces.Box):
-            raise TypeError("POLARIS V1 requires a continuous Box observation space.")
-        low = np.asarray(env.observation_space.low, dtype=np.float32).reshape(-1)
-        high = np.asarray(env.observation_space.high, dtype=np.float32).reshape(-1)
-        self.observation_space = gym.spaces.Box(low=low, high=high, dtype=np.float32)
+        height, width, channels = env.observation_space.shape
+        self.observation_space = gym.spaces.Box(0, 255, (channels, height, width), np.uint8)
 
     def observation(self, observation: np.ndarray) -> np.ndarray:
-        """
-        Flatten one observation.
-        Args:
-            observation: Base environment observation.
-        Returns:
-            Contiguous float32 observation vector.
-        """
-        return np.asarray(observation, dtype=np.float32).reshape(-1)
+        """Transpose only; the Q encoder performs division by 10."""
+        return np.ascontiguousarray(observation.transpose(2, 0, 1), dtype=np.uint8)
 
 
-class DelayedRewardWrapper(gym.Wrapper):
+class FireResetWrapper(gym.Wrapper):
     """
-    Accumulate environment reward and release it periodically or at episode end.
+    Start Atari games that otherwise wait indefinitely for FIRE.
+    Methods:
+        1. reset: Press FIRE and the conventional second startup action.
+    """
+
+    def reset(self, **kwargs: object) -> tuple[np.ndarray, dict]:
+        """Execute startup actions after no-op preprocessing, preserving reset seeds."""
+        observation, info = self.env.reset(**kwargs)
+        meanings = self.env.unwrapped.get_action_meanings()
+        for action in (meanings.index('FIRE'), 2):
+            observation, _, terminated, truncated, info = self.env.step(action)
+            if terminated or truncated:
+                observation, info = self.env.reset()
+        return observation, info
+
+
+class RawRewardWrapper(gym.Wrapper):
+    """
+    Clip training rewards while retaining raw game scores for reporting.
+    Methods:
+        1. step: Expose raw reward in info and optionally clip agent rewards.
+    """
+
+    def __init__(self, env: gym.Env, clip_reward: bool) -> None:
+        """Store whether reward clipping is enabled for this environment."""
+        super().__init__(env)
+        self.clip_reward = clip_reward
+
+    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict]:
+        """Return training reward and the unclipped game reward diagnostic."""
+        observation, reward, terminated, truncated, info = self.env.step(action)
+        info = dict(info)
+        info['raw_reward'] = float(reward)
+        return observation, float(np.sign(reward) if self.clip_reward else reward), terminated, truncated, info
+
+
+class FrameHistory(object):
+    """
+    Reconstruct interaction-time stacks using the same zero-padding as replay.
     Methods:
         1. __init__: Initialization.
-        2. reset: Reset the delayed reward accumulator.
-        3. step: Apply delayed reward emission while preserving termination semantics.
+        2. reset: Zero history at reset and append the initial frame.
+        3. append: Append a new frame and return its stacked observation.
+        4. observation: Return CHW input for Q inference.
     """
 
-    def __init__(self, env: gym.Env, reward_frequency: int = 20) -> None:
-        """
-        Initialization.
-        Args:
-            env: Base environment.
-            reward_frequency: Number of steps between accumulated reward emissions.
-        """
-        super().__init__(env)
-        # Setups
-        if reward_frequency <= 0:
-            raise ValueError("reward_frequency must be positive.")
-        self.reward_frequency = int(reward_frequency)
+    def __init__(self, stack_size: int) -> None:
+        """Initialize a bounded observation history."""
+        self.stack_size = stack_size
+        self.frames = deque(maxlen=stack_size)
 
-        # Parameters
-        self._accumulated_reward = 0.0
-        self._step_count = 0
+    def reset(self, frame: np.ndarray) -> np.ndarray:
+        """Pad a new episode with zero frames rather than old episode history."""
+        self.frames.clear()
+        for _ in range(self.stack_size - 1):
+            self.frames.append(np.zeros_like(frame))
+        return self.append(frame)
 
-    def reset(self, **kwargs: Any) -> Any:
-        """
-        Reset the delayed reward accumulator.
-        Args:
-            kwargs: Environment reset keyword arguments.
-        Returns:
-            Base environment reset result.
-        """
-        self._accumulated_reward = 0.0
-        self._step_count = 0
-        return self.env.reset(**kwargs)
+    def append(self, frame: np.ndarray) -> np.ndarray:
+        """Copy the new frame and return the full Q-network observation."""
+        self.frames.append(frame.copy())
+        return self.observation()
 
-    def step(self, action: np.ndarray) -> tuple[Any, float, bool, bool, dict[str, Any]]:
-        """
-        Apply delayed reward emission while preserving termination semantics.
-        Args:
-            action: Environment action.
-        Returns:
-            Gymnasium observation, delayed reward, termination, truncation, and information.
-        """
-        observation, ground_truth_reward, terminated, truncated, info = self.env.step(action)
-        ground_truth_reward = float(ground_truth_reward)
-        self._step_count += 1
-        self._accumulated_reward += ground_truth_reward
-        reward_released = bool(
-            self._step_count % self.reward_frequency == 0 or terminated or truncated
-        )
-        if reward_released:
-            delayed_reward = self._accumulated_reward
-            self._accumulated_reward = 0.0
-        else:
-            delayed_reward = 0.0
-        updated_info = dict(info)
-        updated_info["ground_truth_reward"] = ground_truth_reward
-        updated_info["delayed_reward"] = float(delayed_reward)
-        updated_info["reward_released"] = reward_released
-        return observation, float(delayed_reward), terminated, truncated, updated_info
+    def observation(self) -> np.ndarray:
+        """MiniGrid already has channels; Atari stacks four individual frames."""
+        if self.stack_size == 1:
+            return self.frames[-1].copy()
+        return np.stack(self.frames)

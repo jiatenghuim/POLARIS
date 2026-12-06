@@ -1,0 +1,26 @@
+base: MiniGrid.yaml
+alg_cfg:
+  learning_starts: 80000
+  exploration_steps: 1000000
+  epsilon_end: 0.01
+  chunk_count: 8
+  chunk_len: 32
+  mixing_lambda: 0.9
+  shaping_scale: 0.05
+  graph:
+    similarity_weight: 0.1
+mod_cfg:
+  feature_dim: 512
+env_cfg:
+  family: "atari"
+  env_id: "ALE/Breakout-v5"
+  stack_size: 4
+  max_episode_steps: 108000
+  clip_rewards: true
+data_cfg:
+  replay_capacity: 1000000
+exp_cfg:
+  total_env_steps: 2500000
+  evaluation:
+    interval_env_steps: 25000
+    episodes: 10
