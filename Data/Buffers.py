@@ -154,23 +154,19 @@ class ReplayBuffer(object):
         return np.concatenate((self.observation(absolute_id)[1:], frame[None]), axis=0)
 
     def _valid_start(self, start: int, length: int) -> bool:
-        """Reject overwritten histories, reset crossings, and incomplete chunks."""
+        """Reject overwritten histories and incomplete chunks; chunks may cross episode boundaries."""
         oldest = max(0, self.total - self.capacity)
         if start < oldest or start + length > self.total:
             return False
         index = start % self.capacity
         required_history = min(self.stack_size - 1, int(self.steps[index]))
-        if start - required_history < oldest:
-            return False
-        # No reset is permitted inside a chunk; the final transition may end one.
-        end_index = (start + length - 1) % self.capacity
-        return self.episodes[index] == self.episodes[end_index]
+        return start - required_history >= oldest
 
     def _return_target(self, start: int, n_step: int, gamma: float) -> tuple[float, float, np.ndarray]:
         """Build a raw n-step target, bootstrapping timeouts from the real final frame."""
         value = 0.0
         discount = 1.0
-        next_obs = self.observation(start)
+        last_id: int | None = None
         for offset in range(n_step):
             absolute_id = start + offset
             if absolute_id >= self.total:
@@ -178,18 +174,19 @@ class ReplayBuffer(object):
             index = absolute_id % self.capacity
             value += discount * float(self.rewards_raw[index])
             discount *= gamma
-            next_obs = self._next_observation(absolute_id)
+            last_id = absolute_id
             if self.terminated[index]:
                 discount = 0.0
                 break
             if self.truncated[index]:
                 break
+        next_obs = self.observation(start) if last_id is None else self._next_observation(last_id)
         return value, discount, next_obs
 
     def sample_chunks(self, count: int, length: int, n_step: int, gamma: float,
                       device: torch.device) -> ChunkBatch:
         """
-        Sample K independent chunks with replacement, each having L+1 aligned states.
+        Sample K independent chunks with replacement, preserving reset boundaries and short episodes.
         Args:
             count: Number of chunks.
             length: Number of transitions in each chunk.
@@ -213,43 +210,82 @@ class ReplayBuffer(object):
                 if len(starts) == count:
                     break
         if len(starts) != count:
-            raise ValueError("Not enough contiguous replay history for the requested chunk length.")
-        observations, bootstraps, returns, discounts, labels = [], [], [], [], []
+            raise ValueError("Not enough valid replay history for the requested chunk length.")
+        observations, bootstraps, returns, discounts, labels, terminal_nodes = [], [], [], [], [], []
         sources, targets, actions, rewards, terminals, timeouts = [], [], [], [], [], []
         node_actions, probs, valid_actions, times, chunks, episodes = [], [], [], [], [], []
-        for chunk_id, start in enumerate(starts):
-            base = len(observations)
-            last = start + length - 1
-            last_index = last % self.capacity
-            boundary = bool(self.terminated[last_index] or self.truncated[last_index])
-            for offset in range(length + 1):
+        segment_id = 0
+        for start in starts:
+            for offset in range(length):
                 absolute_id = start + offset
-                endpoint = offset == length
                 index = absolute_id % self.capacity
-                obs = self._next_observation(last) if endpoint else self.observation(absolute_id)
+                obs = self.observation(absolute_id)
+                src_node = len(observations)
                 observations.append(obs)
-                chunks.append(chunk_id)
-                episodes.append(int(self.episodes[last_index if endpoint else index]))
-                times.append(int(self.env_steps[last_index]) + 1 if endpoint else int(self.env_steps[index]))
-                available = not endpoint or (not boundary and absolute_id < self.total)
-                node_actions.append(int(self.actions[index]) if available else 0)
-                probs.append(float(self.behavior_probs[index]) if available else 1.0)
-                valid_actions.append(available)
-                if available:
-                    value, discount, bootstrap = self._return_target(absolute_id, n_step, gamma)
-                else:
-                    value, discount, bootstrap = 0.0, 0.0, obs
+                chunks.append(segment_id)
+                episodes.append(int(self.episodes[index]))
+                times.append(int(self.env_steps[index]))
+                node_actions.append(int(self.actions[index]))
+                probs.append(float(self.behavior_probs[index]))
+                valid_actions.append(True)
+                value, discount, bootstrap = self._return_target(absolute_id, n_step, gamma)
                 returns.append(value)
                 discounts.append(discount)
                 bootstraps.append(bootstrap)
-                labels.append(available or (endpoint and bool(self.terminated[last_index])))
-                if not endpoint:
-                    sources.append(base + offset)
-                    targets.append(base + offset + 1)
-                    actions.append(int(self.actions[index]))
-                    rewards.append(float(self.rewards_raw[index]))
-                    terminals.append(bool(self.terminated[index]))
-                    timeouts.append(bool(self.truncated[index]))
+                labels.append(True)
+                terminal_nodes.append(False)
+
+                term = bool(self.terminated[index])
+                trunc = bool(self.truncated[index])
+                boundary = term or trunc
+                if boundary:
+                    next_obs = self._next_observation(absolute_id)
+                    dst_node = len(observations)
+                    observations.append(next_obs)
+                    chunks.append(segment_id)
+                    episodes.append(int(self.episodes[index]))
+                    times.append(int(self.env_steps[index]) + 1)
+                    node_actions.append(0)
+                    probs.append(1.0)
+                    valid_actions.append(False)
+                    returns.append(0.0)
+                    discounts.append(0.0)
+                    bootstraps.append(next_obs)
+                    labels.append(False)
+                    terminal_nodes.append(term)
+                    segment_id += 1
+                elif offset < length - 1:
+                    dst_node = src_node + 1
+                else:
+                    next_id = absolute_id + 1
+                    next_obs = self._next_observation(absolute_id)
+                    available = next_id < self.total
+                    next_index = next_id % self.capacity
+                    dst_node = len(observations)
+                    observations.append(next_obs)
+                    chunks.append(segment_id)
+                    episodes.append(int(self.episodes[index]))
+                    times.append(int(self.env_steps[index]) + 1)
+                    node_actions.append(int(self.actions[next_index]) if available else 0)
+                    probs.append(float(self.behavior_probs[next_index]) if available else 1.0)
+                    valid_actions.append(available)
+                    if available:
+                        ep_value, ep_discount, ep_bootstrap = self._return_target(next_id, n_step, gamma)
+                    else:
+                        ep_value, ep_discount, ep_bootstrap = 0.0, 0.0, next_obs
+                    returns.append(ep_value)
+                    discounts.append(ep_discount)
+                    bootstraps.append(ep_bootstrap)
+                    labels.append(available)
+                    terminal_nodes.append(False)
+
+                sources.append(src_node)
+                targets.append(dst_node)
+                actions.append(int(self.actions[index]))
+                rewards.append(float(self.rewards_raw[index]))
+                terminals.append(term)
+                timeouts.append(trunc)
+            segment_id += 1
         def tensor(values: list, dtype: torch.dtype) -> torch.Tensor:
             """Copy sampled values into a device tensor."""
             return torch.as_tensor(np.asarray(values), dtype=dtype, device=device)
@@ -263,4 +299,5 @@ class ReplayBuffer(object):
             episode_ids=tensor(episodes, torch.long), returns_raw=tensor(returns, torch.float32),
             bootstrap_discounts=tensor(discounts, torch.float32),
             bootstrap_observations=tensor(bootstraps, torch.uint8), label_mask=tensor(labels, torch.bool),
+            terminal_nodes=tensor(terminal_nodes, torch.bool),
         )

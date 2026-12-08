@@ -128,7 +128,9 @@ class UGRDQN(DQN):
                     'beta/skip_reason_code': 4.0}
         with torch.no_grad():
             features = self.target_q_network.encode(batch.observations).detach()
-            online_original, _ = self.q_network(batch.observations)
+            online_original = None
+            if cfg.graph.weight_mode in {'importance', 'both'}:
+                online_original, _ = self.q_network(batch.observations)
             features, adjacency, metrics = self.graph_builder.build(
                 batch, features, online_original, env_step, len(self.replay_buffer))
         # Observe collection globally: a rare reward need not be in this sampled chunk.

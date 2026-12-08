@@ -31,6 +31,16 @@ def main() -> None:
     parser.add_argument('--total-env-steps', type=int)
     parser.add_argument('--env-id')
     parser.add_argument('--potential-mode', choices=['optimistic', 'thompson', 'mean'])
+    parser.add_argument('--weight-mode', choices=['none', 'freshness', 'importance', 'both'])
+    parser.add_argument('--no-similarity-edges', action='store_true')
+    parser.add_argument('--no-temporal-edges', action='store_true')
+    parser.add_argument('--shaping-scale', type=float)
+    parser.add_argument('--optimism', type=float)
+    parser.add_argument('--mixing-lambda', type=float)
+    parser.add_argument('--n-step', type=int)
+    parser.add_argument('--shaped-gradient-scale', type=float)
+    parser.add_argument('--eval-epsilon', type=float)
+    parser.add_argument('--run-tag')
     parser.add_argument('--no-progress', action='store_true')
     parser.add_argument('--no-swanlab', action='store_true')
     parser.add_argument('--swanlab-mode', choices=['online', 'offline'])
@@ -51,6 +61,26 @@ def main() -> None:
         args.env_cfg.env_id = cli.env_id
     if cli.potential_mode is not None:
         args.alg_cfg.potential_mode = cli.potential_mode
+    if cli.weight_mode is not None:
+        args.alg_cfg.graph.weight_mode = cli.weight_mode
+    if cli.no_similarity_edges:
+        args.alg_cfg.graph.similarity_edges = False
+    if cli.no_temporal_edges:
+        args.alg_cfg.graph.temporal_edges = False
+    if cli.shaping_scale is not None:
+        args.alg_cfg.shaping_scale = cli.shaping_scale
+    if cli.optimism is not None:
+        args.alg_cfg.optimism = cli.optimism
+    if cli.mixing_lambda is not None:
+        args.alg_cfg.mixing_lambda = cli.mixing_lambda
+    if cli.n_step is not None:
+        args.alg_cfg.n_step = cli.n_step
+    if cli.shaped_gradient_scale is not None:
+        args.alg_cfg.shaped_gradient_scale = cli.shaped_gradient_scale
+    if cli.eval_epsilon is not None:
+        args.exp_cfg.evaluation.eval_epsilon = cli.eval_epsilon
+    if cli.run_tag is not None:
+        args.exp_cfg.run_tag = cli.run_tag
     if cli.no_progress:
         args.log_cfg.use_tqdm = False
     if cli.no_swanlab or cli.eval_only:

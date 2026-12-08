@@ -28,7 +28,7 @@ alg_cfg:
     cross_episode_only: false
     weight_mode: "freshness"
     freshness_kappa: 1.0
-    temperature: 1.0
+    temperature: 0.1
   beta:
     lr: 0.0003
     kl_weight: 0.001
@@ -36,11 +36,11 @@ alg_cfg:
     update_interval: 4
     require_observed_reward: true
   return_normalizer:
-    lower_quantile: 0.05
-    upper_quantile: 0.95
+    lower_quantile: 0.01
+    upper_quantile: 1.0
     ema_decay: 0.99
     epsilon: 0.001
-    min_range: 0.000001
+    min_range: 0.01
 mod_cfg:
   feature_dim: 128
   graph_hidden_dims: [64, 32]
@@ -65,6 +65,7 @@ exp_cfg:
   evaluation:
     interval_env_steps: 10000
     episodes: 10
+    eval_epsilon: 0.0
 log_cfg:
   use_swanlab: true
   use_tqdm: true

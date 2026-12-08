@@ -44,7 +44,8 @@ class FireResetWrapper(gym.Wrapper):
         """Execute startup actions after no-op preprocessing, preserving reset seeds."""
         observation, info = self.env.reset(**kwargs)
         meanings = self.env.unwrapped.get_action_meanings()
-        for action in (meanings.index('FIRE'), 2):
+        startup_actions = (meanings.index('FIRE'), 2) if len(meanings) >= 3 else (meanings.index('FIRE'),)
+        for action in startup_actions:
             observation, _, terminated, truncated, info = self.env.step(action)
             if terminated or truncated:
                 observation, info = self.env.reset()

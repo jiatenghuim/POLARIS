@@ -38,6 +38,7 @@ class ChunkBatch(object):
     bootstrap_discounts: torch.Tensor
     bootstrap_observations: torch.Tensor
     label_mask: torch.Tensor
+    terminal_nodes: torch.Tensor
 
 
 @dataclass(frozen=True)

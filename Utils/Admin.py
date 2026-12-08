@@ -55,7 +55,9 @@ class Administrator(object):
         self.algorithm = method(args, self.env.observation_space.shape, self.env.action_space.n, self.device)
         self.stack_size = args.env_cfg.stack_size if args.env_cfg.family == 'atari' else 1
         timestamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-        run_name = f'{args.env_cfg.env_id.replace("/", "-")}_{args.alg_cfg.method_type}_seed{args.exp_cfg.seed}_{timestamp}'
+        run_tag = getattr(args.exp_cfg, 'run_tag', None)
+        tag_part = f'_{run_tag}' if run_tag else ''
+        run_name = f'{args.env_cfg.env_id.replace("/", "-")}_{args.alg_cfg.method_type}{tag_part}_seed{args.exp_cfg.seed}_{timestamp}'
         result_root = Path(args.exp_cfg.result_dir)
         if not result_root.is_absolute():
             result_root = Path(__file__).resolve().parents[1] / result_root
@@ -177,10 +179,13 @@ class Administrator(object):
             self.close()
 
     def evaluate(self, episodes: int) -> dict[str, float]:
-        """Evaluate greedy Q mixing with no graph construction or Beta inference."""
+        """Evaluate mixed Q policy with no graph construction or Beta inference."""
+        eval_epsilon = float(getattr(self.args.exp_cfg.evaluation, 'eval_epsilon', 0.0))
+        if not 0.0 <= eval_epsilon <= 1.0:
+            raise ValueError('eval_epsilon must lie in [0, 1].')
         returns, lengths = [], []
         started = time.monotonic()
-        tqdm.write(f'Evaluation started: {episodes} greedy episodes.', nolock=False)
+        tqdm.write(f'Evaluation started: {episodes} episodes (eval_epsilon={eval_epsilon}).', nolock=False)
         for episode in range(episodes):
             frame, _ = self.eval_env.reset(seed=self.args.exp_cfg.seed + 10000 + episode)
             history = FrameHistory(self.stack_size)
@@ -190,7 +195,7 @@ class Administrator(object):
             with tqdm(desc=f'Evaluation {episode + 1}/{episodes}', unit='step', dynamic_ncols=True,
                       leave=False, disable=not self.args.log_cfg.use_tqdm, mininterval=1.0) as progress:
                 while True:
-                    action, _ = self.algorithm.take_action(observation, epsilon=0.0)
+                    action, _ = self.algorithm.take_action(observation, epsilon=eval_epsilon)
                     frame, reward, terminated, truncated, info = self.eval_env.step(action)
                     observation = history.append(frame)
                     score += float(info.get('raw_reward', reward))

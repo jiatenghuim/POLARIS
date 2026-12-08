@@ -35,14 +35,14 @@ class GraphBuilder(object):
             raise ValueError("Importance temperature must be positive.")
 
     @torch.no_grad()
-    def build(self, batch: ChunkBatch, features: torch.Tensor, original_q: torch.Tensor,
+    def build(self, batch: ChunkBatch, features: torch.Tensor, original_q: torch.Tensor | None,
               env_step: int, replay_size: int) -> tuple[torch.Tensor, torch.Tensor, dict[str, float]]:
         """
         Construct detached node features and a symmetric degree-normalized adjacency.
         Args:
             batch: K aligned subtrajectory chunks.
             features: Frozen target-Q penultimate embeddings.
-            original_q: Online original Q values for importance ratios.
+            original_q: Online original Q values when importance weighting is active.
             env_step: Current collection step.
             replay_size: Current replay population, not capacity.
         Returns:
@@ -53,13 +53,18 @@ class GraphBuilder(object):
         count = features.shape[0]
         adjacency = torch.zeros(count, count, device=features.device)
         if cfg.temporal_edges:
-            adjacency[batch.sources, batch.targets] = 1.0
-            adjacency[batch.targets, batch.sources] = 1.0
+            non_terminal = ~batch.terminal_nodes[batch.targets]
+            src = batch.sources[non_terminal]
+            dst = batch.targets[non_terminal]
+            adjacency[src, dst] = 1.0
+            adjacency[dst, src] = 1.0
         confidence = torch.ones(count, device=features.device)
         if cfg.weight_mode in {"freshness", "both"}:
             age = (env_step - batch.env_steps).clamp_min(0).float()
             confidence *= torch.exp(-cfg.freshness_kappa * age / max(1, replay_size)).clamp_min(1e-8)
         if cfg.weight_mode in {"importance", "both"}:
+            if original_q is None:
+                raise ValueError("original_q is required when graph weight_mode uses importance.")
             current_probs = (original_q.detach() / cfg.temperature).softmax(-1)
             ratio = current_probs.gather(1, batch.node_actions[:, None]).squeeze(1)
             ratio = (ratio / batch.behavior_probs.clamp_min(1e-8)).clamp(min=1e-8, max=1.0)
@@ -67,7 +72,9 @@ class GraphBuilder(object):
         similarity = torch.zeros_like(adjacency)
         if cfg.similarity_edges and cfg.knn_k > 0 and count > 1:
             distances = torch.cdist(features, features).square()
+            active = ~batch.terminal_nodes
             allowed = batch.chunk_ids[:, None].ne(batch.chunk_ids[None, :])
+            allowed &= active[:, None] & active[None, :]
             if cfg.cross_episode_only:
                 allowed &= batch.episode_ids[:, None].ne(batch.episode_ids[None, :])
             candidates = distances.masked_fill(~allowed, float('inf'))

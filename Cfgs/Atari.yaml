@@ -1,7 +1,7 @@
 base: MiniGrid.yaml
 alg_cfg:
-  learning_starts: 80000
-  exploration_steps: 1000000
+  learning_starts: 20000
+  exploration_steps: 250000
   epsilon_end: 0.01
   chunk_count: 8
   chunk_len: 32
@@ -24,3 +24,4 @@ exp_cfg:
   evaluation:
     interval_env_steps: 25000
     episodes: 10
+    eval_epsilon: 0.001

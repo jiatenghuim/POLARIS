@@ -94,8 +94,9 @@ class AlgorithmTest(unittest.TestCase):
         """Graph edges and normalization must be symmetric, positive, and detached."""
         agent = self._agent()
         batch = agent.replay_buffer.sample_chunks(2, 3, 3, 0.9, torch.device('cpu'))
-        features = torch.randn(8, 16, requires_grad=True)
-        q = torch.randn(8, 3, requires_grad=True)
+        n = batch.observations.shape[0]
+        features = torch.randn(n, 16, requires_grad=True)
+        q = torch.randn(n, 3, requires_grad=True)
         self.args.alg_cfg.graph.weight_mode = 'both'
         encoded, adjacency, metrics = GraphBuilder(self.args.alg_cfg.graph).build(batch, features, q, 100, 24)
         torch.testing.assert_close(adjacency, adjacency.T)
@@ -103,7 +104,7 @@ class AlgorithmTest(unittest.TestCase):
         self.assertTrue(torch.isfinite(adjacency).all())
         self.assertFalse(encoded.requires_grad or adjacency.requires_grad)
         self.assertLess(metrics['graph/confidence_mean'], 1.)
-        torch.testing.assert_close(encoded.norm(dim=-1), torch.ones(8))
+        torch.testing.assert_close(encoded.norm(dim=-1), torch.ones(n))
 
     def test_terminal_shaping_zero_next_potential(self) -> None:
         """True terminal potentials vanish while timeout potentials remain bootstrapable."""
@@ -158,27 +159,48 @@ class AlgorithmTest(unittest.TestCase):
         cfg = self.args.alg_cfg.graph
         cfg.weight_mode = 'freshness'
         cfg.knn_k = 1
-        features = torch.randn(8, 16)
-        encoded, actual, _ = GraphBuilder(cfg).build(batch, features, torch.zeros(8, 3), 24, 24)
+        n = batch.observations.shape[0]
+        features = torch.randn(n, 16)
+        encoded, actual, _ = GraphBuilder(cfg).build(batch, features, None, 24, 24)
         values = encoded.numpy().astype(np.float64)
         distances = ((values[:, None] - values[None, :]) ** 2).sum(-1)
         group = batch.chunk_ids.numpy()
+        active = (~batch.terminal_nodes).numpy()
         neighbors = {}
-        for i in range(8):
-            candidates = [j for j in range(8) if group[i] != group[j]]
-            neighbors[i] = min(candidates, key=lambda j: distances[i, j])
+        for i in range(n):
+            if not active[i]:
+                continue
+            candidates = [j for j in range(n) if active[j] and group[i] != group[j]]
+            if candidates:
+                neighbors[i] = min(candidates, key=lambda j: distances[i, j])
         confidence = np.exp(-cfg.freshness_kappa * np.maximum(0, 24 - batch.env_steps.numpy()) / 24)
-        adjacency = np.eye(8)
+        adjacency = np.eye(n)
         for source, target in zip(batch.sources.tolist(), batch.targets.tolist()):
-            adjacency[source, target] = adjacency[target, source] = 1
-        for i in range(8):
-            for j in range(8):
-                if neighbors[i] == j or neighbors[j] == i:
+            if active[target]:
+                adjacency[source, target] = adjacency[target, source] = 1
+        for i in range(n):
+            for j in range(n):
+                if neighbors.get(i) == j or neighbors.get(j) == i:
                     adjacency[i, j] += cfg.similarity_weight * np.sqrt(confidence[i] * confidence[j]) * np.exp(
                         -distances[i, j] / (2 * cfg.sigma ** 2))
         inverse = 1 / np.sqrt(adjacency.sum(-1))
         expected = inverse[:, None] * adjacency * inverse[None, :]
         np.testing.assert_allclose(actual.numpy(), expected, rtol=1e-5, atol=1e-7)
+
+    def test_terminal_absorbing_node_isolated_from_graph_and_beta_loss(self) -> None:
+        """Terminal successor nodes must not receive Beta labels or leak into graph neighbors."""
+        agent = self._agent()
+        batch = agent.replay_buffer.sample_chunks(8, 4, 3, 0.99, torch.device('cpu'))
+        self.assertTrue(batch.terminal_nodes.any().item())
+        self.assertFalse(batch.label_mask[batch.terminal_nodes].any().item())
+        n = batch.observations.shape[0]
+        features = torch.randn(n, 16)
+        _, adjacency, _ = GraphBuilder(self.args.alg_cfg.graph).build(batch, features, None, 24, 24)
+        for idx in torch.nonzero(batch.terminal_nodes, as_tuple=False).flatten().tolist():
+            row = adjacency[idx].clone()
+            self.assertAlmostEqual(row[idx].item(), 1.0, places=6)
+            row[idx] = 0.0
+            self.assertEqual(torch.count_nonzero(row).item(), 0)
 
     def test_sparse_cold_start_keeps_uniform_prior(self) -> None:
         """Random bootstrap outputs must not trigger Beta learning without any raw reward."""
